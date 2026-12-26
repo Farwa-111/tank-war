@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>حرب أونلاين 1 ضد 1</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #0d1117; color: #fff;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden; touch-action: none;
+    }
+    #lobby {
+      position: fixed; inset: 0; z-index: 20;
+      background: #0d1117;
+      display: flex; flex-direction: column; justify-content: center; align-items: center;
+      gap: 14px; padding: 24px; text-align: center;
+    }
+    input, button {
+      border-radius: 10px; border: 1px solid #30363d;
+      padding: 12px 16px; font-size: 16px; color: #fff;
+    }
+    input { background: #161b22; width: 240px; text-align: center; }
+    button { background: #238636; border: none; cursor: pointer; font-weight: 700; }
+    .secondary { background: #1f6feb; }
+    #status { color: #8b949e; font-size: 14px; min-height: 20px; }
+    #roomCodeBox { font-size: 20px; color: #58a6ff; font-weight: 800; letter-spacing: 2px; }
+
+    canvas { display: block; width: 100%; height: 100%; }
+    .controls {
+      position: fixed; left: 0; right: 0; bottom: 0;
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 14px 20px; pointer-events: none; z-index: 10;
+    }
+    .group { display: flex; gap: 12px; pointer-events: auto; }
+    .pad {
+      width: 62px; height: 62px; border-radius: 50%;
+      background: rgba(255,255,255,0.14); border: 2px solid rgba(255,255,255,0.3);
+      font-size: 22px;
+    }
+    .fire { background: rgba(248,81,73,0.65); width: 74px; height: 74px; }
+    #hud {
+      position: fixed; top: 10px; left: 12px; right: 12px;
+      display: flex; justify-content: space-between; font-size: 14px; z-index: 10;
+      pointer-events: none;
+    }
+  </style>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+  <div id="lobby">
+    <h2>حرب الدبابات أونلاين</h2>
+    <button id="createBtn">إنشاء غرفة جديدة</button>
+    <div id="roomCodeBox"></div>
+    <input id="joinInput" placeholder="أدخل كود الغرفة هنا" maxlength="8" />
+    <button id="joinBtn" class="secondary">دخول غرفة خويك</button>
+    <div id="status">جاهز للاتصال</div>
+  </div>
+
+  <div id="hud">
+    <span id="myHp">أنت: 100</span>
+    <span id="enemyHp">الخصم: 100</span>
+  </div>
+
+  <canvas id="game"></canvas>
+
+  <div class="controls">
+    <div class="group">
+      <button class="pad" id="leftBtn">◀</button>
+      <button class="pad" id="rightBtn">▶</button>
+    </div>
+    <div class="group">
+      <button class="pad fire" id="fireBtn">🔥</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const lobby = document.getElementById("lobby");
+    const statusEl = document.getElementById("status");
+    const roomCodeBox = document.getElementById("roomCodeBox");
+    const myHpEl = document.getElementById("myHp");
+    const enemyHpEl = document.getElementById("enemyHp");
+
+    let w = 0, h = 0;
+    function resize() {
+      w = canvas.width = window.innerWidth;
+      h = canvas.height = window.innerHeight;
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    let peer = null, conn = null, isHost = false;
+    let myX = 0.5, enemyX = 0.5, myHp = 100, enemyHp = 100;
+    let bullets = [];
+    let moveL = false, moveR = false, lastShot = 0;
+
+    function makeCode() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let s = "";
+      for (let i = 0; i < 5; i++) s += chars[Math.floor(Math.random() * chars.length)];
+      return s;
+    }
+
+    function setupConn(c) {
+      conn = c;
+      conn.on("open", () => {
+        statusEl.textContent = "تم الاتصال! تبدأ الحرب الآن";
+        setTimeout(() => { lobby.style.display = "none"; }, 500);
+      });
+      conn.on("data", data => {
+        if (data.type === "pos") enemyX = data.x;
+        if (data.type === "shot") {
+          bullets.push({ y: 0.16, x: 1 - data.x, dir: 1, fromEnemy: true });
+        }
+        if (data.type === "hit") {
+          myHp = Math.max(0, myHp - 20);
+          if (myHp === 0) alert("خسرت الجولة!");
+        }
+      });
+      conn.on("close", () => {
+        statusEl.textContent = "انقطع الاتصال مع الخصم";
+        lobby.style.display = "flex";
+      });
+    }
+
+    document.getElementById("createBtn").onclick = () => {
+      const code = makeCode();
+      isHost = true;
+      peer = new Peer("WING-" + code);
+      peer.on("open", () => {
+        roomCodeBox.textContent = "الكود: " + code;
+        statusEl.textContent = "أرسل الكود لخويك وانتظره يدخل...";
+      });
+      peer.on("connection", c => setupConn(c));
+      peer.on("error", () => { statusEl.textContent = "تعذر إنشاء الغرفة، جرّب مرة ثانية"; });
+    };
+
+    document.getElementById("joinBtn").onclick = () => {
+      const code = document.getElementById("joinInput").value.trim().toUpperCase();
+      if (!code) return;
+      isHost = false;
+      peer = new Peer();
+      peer.on("open", () => {
+        statusEl.textContent = "جاري الاتصال بالغرفة...";
+        setupConn(peer.connect("WING-" + code));
+      });
+    };
+
+    function shoot() {
+      const now = performance.now();
+      if (!conn || conn.open !== true || now - lastShot < 350) return;
+      lastShot = now;
+      bullets.push({ y: 0.82, x: myX, dir: -1, fromEnemy: false });
+      conn.send({ type: "shot", x: myX });
+    }
+
+    const bindHold = (id, setter) => {
+      const el = document.getElementById(id);
+      el.addEventListener("pointerdown", e => { e.preventDefault(); setter(true); });
+      el.addEventListener("pointerup", () => setter(false));
+      el.addEventListener("pointerleave", () => setter(false));
+      el.addEventListener("pointercancel", () => setter(false));
+    };
+    bindHold("leftBtn", v => moveL = v);
+    bindHold("rightBtn", v => moveR = v);
+    document.getElementById("fireBtn").addEventListener("pointerdown", e => { e.preventDefault(); shoot(); });
+
+    window.addEventListener("keydown", e => {
+      if (e.key === "ArrowLeft" || e.key === "a") moveL = true;
+      if (e.key === "ArrowRight" || e.key === "d") moveR = true;
+      if (e.key === " " || e.key === "ArrowUp") shoot();
+    });
+    window.addEventListener("keyup", e => {
+      if (e.key === "ArrowLeft" || e.key === "a") moveL = false;
+      if (e.key === "ArrowRight" || e.key === "d") moveR = false;
+    });
+
+    function loop() {
+      if (moveL) myX = Math.max(0.08, myX - 0.012);
+      if (moveR) myX = Math.min(0.92, myX + 0.012);
+
+      if (conn && conn.open) {
+        conn.send({ type: "pos", x: myX });
+      }
+
+      ctx.fillStyle = "#11161f";
+      ctx.fillRect(0, 0, w, h);
+
+      // خط المنتصف
+      ctx.strokeStyle = "rgba(255,255,255,0.12)";
+      ctx.setLineDash([10, 10]);
+      ctx.beginPath(); ctx.moveTo(0, h * 0.5); ctx.lineTo(w, h * 0.5); ctx.stroke();
+      ctx.setLineDash([]);
+
+      // الدبابة المعادية (فوق)
+      const ex = enemyX * w, ey = h * 0.16;
+      ctx.fillStyle = "#f85149";
+      ctx.fillRect(ex - 24, ey - 20, 48, 40);
+
+      // دبابتك (تحت)
+      const mx = myX * w, my = h * 0.82;
+      ctx.fillStyle = "#58a6ff";
+      ctx.fillRect(mx - 24, my - 20, 48, 40);
+
+      // الطلقات
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.y += b.dir * 0.022;
+        const bx = b.x * w, by = b.y * h;
+        ctx.fillStyle = b.fromEnemy ? "#ff7b72" : "#79c0ff";
+        ctx.beginPath(); ctx.arc(bx, by, 7, 0, Math.PI * 2); ctx.fill();
+
+        if (!b.fromEnemy && Math.abs(b.y - 0.16) < 0.04 && Math.abs(b.x - enemyX) < 0.08) {
+          enemyHp = Math.max(0, enemyHp - 20);
+          bullets.splice(i, 1);
+          if (conn && conn.open) conn.send({ type: "hit" });
+          if (enemyHp === 0) alert("كفو! فزت بالجولة!");
+          continue;
+        }
+        if (b.y < 0 || b.y > 1) bullets.splice(i, 1);
+      }
+
+      myHpEl.textContent = `أنت: ${myHp}`;
+      enemyHpEl.textContent = `الخصم: ${enemyHp}`;
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>
